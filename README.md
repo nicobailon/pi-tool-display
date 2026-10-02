@@ -31,7 +31,7 @@ OpenCode-style tool rendering for the [Pi coding agent](https://github.com/mario
 - **Progressive collapsed diff hints** that shorten automatically on small terminal widths instead of overflowing
 - **Hashline-anchor diff gutters** that preserve `LINE#HASH` labels from anchored read/edit output when those lines are rendered in diffs
 - **Three presets**: `opencode`, `balanced`, and `verbose`
-- **Thinking labels** during streaming and final message rendering, with context sanitization to avoid leaking presentation labels back into future model turns
+- **Thinking labels** added only where Pi renders thinking, so stored messages and model requests keep the provider's exact text
 - **Optional native user message box** with markdown-aware rendering and safer ANSI/background handling
 - **Per-tool ownership toggles** so this extension can coexist with other renderer extensions
 - **Capability-aware settings** that keep MCP and RTK-specific controls aligned with the current environment
@@ -293,7 +293,7 @@ When content is available, `write` call summaries include line count and byte si
 
 ### Thinking labels
 
-Thinking blocks are labeled during streaming and on final messages. Before the next model turn, the extension sanitizes those presentation labels out of the stored assistant context so they do not accumulate or pollute future prompts.
+Thinking blocks get a `Thinking:` label when Pi renders them, both while streaming and on final messages. The label is added through Pi's Markdown transformer hook (Pi 1.0 and later). It never changes the stored message, so the session file and later model requests keep the thinking exactly as the provider returned it. Sessions saved by earlier versions stored the label in the message; the extension removes that exact label before each model turn.
 
 ### Native user message box
 

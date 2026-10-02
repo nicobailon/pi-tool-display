@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Thinking labels no longer change the stored assistant message. The extension used to rewrite each thinking block on `message_end`: it trimmed the text, wrapped it in a colored `Thinking:` label, and Pi saved that to the session file. Its cleanup before each model call then removed the label but could not restore the trimmed whitespace. It also deleted text that looked like a leftover color code, so `163ms is …` became `s is …`. Pi processes without the extension sent the escape codes to the model. The label is now added only when Pi renders thinking, through `registerMarkdownTransformer` (Pi 1.0+). Labels stored by earlier versions are removed before each model call by matching their exact format, and nothing else is changed.
+
 ## [0.5.0] - 2026-07-03
 
 ### Added

@@ -573,33 +573,22 @@ test("7: thinking label event handlers are registered on each extension call", (
   registerThinkingLabeling(api);
   const handlerEvents = capturedHandlers.map((h) => h.event);
 
-  assert.ok(handlerEvents.includes("message_update"), "message_update registered");
-  assert.ok(handlerEvents.includes("message_end"), "message_end registered");
   assert.ok(handlerEvents.includes("context"), "context registered");
 
-  // Count handlers per event
-  const messageUpdateCount = capturedHandlers.filter(
-    (h) => h.event === "message_update",
-  ).length;
-  const messageEndCount = capturedHandlers.filter(
-    (h) => h.event === "message_end",
-  ).length;
   const contextCount = capturedHandlers.filter(
     (h) => h.event === "context",
   ).length;
 
-  assert.equal(messageUpdateCount, 1, "one message_update handler after first call");
-  assert.equal(messageEndCount, 1, "one message_end handler after first call");
   assert.equal(contextCount, 1, "one context handler after first call");
 
   // Second call with same API — duplicate prevention skips re-registration
   registerThinkingLabeling(api);
-  const messageUpdateAfterSecond = capturedHandlers.filter(
-    (h) => h.event === "message_update",
+  const contextAfterSecond = capturedHandlers.filter(
+    (h) => h.event === "context",
   ).length;
 
   assert.equal(
-    messageUpdateAfterSecond,
+    contextAfterSecond,
     1,
     "duplicate prevention: no new handlers on second call",
   );
@@ -617,12 +606,12 @@ test("7: thinking label event handlers are registered on each extension call", (
 
   // Third call — guard was reset by reload, so handlers register again
   registerThinkingLabeling(api);
-  const messageUpdateAfterReload = capturedHandlers.filter(
-    (h) => h.event === "message_update",
+  const contextAfterReload = capturedHandlers.filter(
+    (h) => h.event === "context",
   ).length;
 
   assert.equal(
-    messageUpdateAfterReload,
+    contextAfterReload,
     2,
     "handlers re-register after reload resets the guard",
   );
