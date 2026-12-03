@@ -1,18 +1,18 @@
-import { Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@mariozechner/pi-tui";
-import { getLanguageFromPath, highlightCode, type EditToolDetails } from "@mariozechner/pi-coding-agent";
+import { Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { getLanguageFromPath, highlightCode, type EditToolDetails } from "@earendil-works/pi-coding-agent";
 import {
 	buildCollapsedDiffHintText,
 	clampRenderedLineToWidth,
 	clampRenderedLinesToWidth,
-} from "./line-width-safety.js";
+} from "./line-width-safety.ts";
 import {
 	buildDiffSummaryText,
 	normalizeDiffRenderWidth,
 	resolveDiffPresentationMode,
 	type DiffPresentationMode,
-} from "./diff-presentation.js";
-import { pluralize, sanitizeAnsiForThemedOutput } from "./render-utils.js";
-import { DEFAULT_TOOL_DISPLAY_CONFIG, type DiffIndicatorMode, type ToolDisplayConfig } from "./types.js";
+} from "./diff-presentation.ts";
+import { pluralize, sanitizeAnsiForThemedOutput } from "./render-utils.ts";
+import { DEFAULT_TOOL_DISPLAY_CONFIG, type DiffIndicatorMode, type ToolDisplayConfig } from "./types.ts";
 
 interface DiffTheme {
 	fg(color: string, text: string): string;

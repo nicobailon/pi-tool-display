@@ -1,13 +1,13 @@
 import {
   type ExtensionAPI,
   UserMessageComponent,
-} from "@mariozechner/pi-coding-agent";
+} from "@earendil-works/pi-coding-agent";
 import {
   patchNativeUserMessagePrototype,
   type PatchableUserMessagePrototype,
   type UserMessageTheme,
-} from "./user-message-box-renderer.js";
-import type { ToolDisplayConfig } from "./types.js";
+} from "./user-message-box-renderer.ts";
+import type { ToolDisplayConfig } from "./types.ts";
 
 function patchUserMessageRender(
   getTheme: () => UserMessageTheme | undefined,

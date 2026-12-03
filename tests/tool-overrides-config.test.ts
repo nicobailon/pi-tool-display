@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerToolDisplayOverrides } from "../src/tool-overrides.ts";
 import { DEFAULT_TOOL_DISPLAY_CONFIG, type ToolDisplayConfig } from "../src/types.ts";
 
@@ -32,9 +32,11 @@ interface RegisteredToolLike {
 }
 
 interface ToolEventHandlers {
-	session_start?: () => Promise<void> | void;
-	before_agent_start?: () => Promise<void> | void;
+	session_start?: (event: unknown, ctx: { cwd: string }) => Promise<void> | void;
+	before_agent_start?: (event: unknown, ctx: { cwd: string }) => Promise<void> | void;
 }
+
+const TEST_CWD = "/tmp/pi-tool-display-test";
 
 function buildConfig(overrides: Partial<ToolDisplayConfig>): ToolDisplayConfig {
 	return {
@@ -58,8 +60,11 @@ function createExtensionApiStub(allTools: unknown[] = []): {
 		registerTool(tool: RegisteredToolLike): void {
 			registeredTools.push(tool);
 		},
-		on(event: keyof ToolEventHandlers, handler: () => Promise<void> | void): void {
+		on(event: keyof ToolEventHandlers, handler: (event: unknown, ctx: { cwd: string }) => Promise<void> | void): void {
 			eventHandlers[event] = handler;
+			if (event === "session_start") {
+				void handler({}, { cwd: TEST_CWD });
+			}
 		},
 		getAllTools(): unknown[] {
 			return allTools;
@@ -132,7 +137,7 @@ function renderToolCall(
 	};
 }
 
-test("current local-style config keeps read/search/MCP output modes distinct", async () => {
+test("current local-style config keeps read and search output modes distinct", async () => {
 	const config = buildConfig({
 		readOutputMode: "summary",
 		searchOutputMode: "count",
@@ -143,14 +148,11 @@ test("current local-style config keeps read/search/MCP output modes distinct", a
 			name: "mcp",
 			description: "Unified MCP gateway for status, discovery, reconnects, and proxy tool calls.",
 			parameters: {},
-			execute(): void {
-				// No-op test stub.
-			},
 		},
 	]);
 
 	registerToolDisplayOverrides(api, () => config);
-	await eventHandlers.session_start?.();
+	await eventHandlers.session_start?.({}, { cwd: TEST_CWD });
 
 	const registeredNames = new Set(registeredTools.map((tool) => tool.name));
 	assert.ok(registeredNames.has("read"));
@@ -160,7 +162,7 @@ test("current local-style config keeps read/search/MCP output modes distinct", a
 	assert.ok(registeredNames.has("bash"));
 	assert.ok(registeredNames.has("edit"));
 	assert.ok(registeredNames.has("write"));
-	assert.ok(registeredNames.has("mcp"));
+	assert.equal(registeredNames.has("mcp"), false);
 
 	assert.equal(
 		renderToolResult(registeredTools.find((tool) => tool.name === "read"), "alpha\nbeta\n"),
@@ -178,50 +180,29 @@ test("current local-style config keeps read/search/MCP output modes distinct", a
 		renderToolResult(registeredTools.find((tool) => tool.name === "ls"), "a.txt\nb.txt\n"),
 		"↳ 2 entries returned",
 	);
-	assert.equal(
-		renderToolResult(registeredTools.find((tool) => tool.name === "mcp"), "one\ntwo\n"),
-		"↳ 2 lines returned",
-	);
 });
 
-test("registerToolDisplayOverrides preserves MCP prompt metadata for proxy and direct wrappers", async () => {
+test("registerToolDisplayOverrides does not wrap ToolInfo-only MCP tools", async () => {
 	const { api, registeredTools, eventHandlers } = createExtensionApiStub([
 		{
 			name: "mcp",
 			description: "Unified MCP gateway for status, discovery, reconnects, and proxy tool calls.",
 			parameters: {},
-			execute(): void {
-				// No-op test stub.
-			},
 		},
 		{
 			name: "exa_web_search_exa",
-			label: "MCP exa:web_search_exa",
 			description:
 				"Search the web for current information. Direct MCP wrapper for 'exa:web_search_exa'. Common args: query*.",
 			parameters: {},
-			execute(): void {
-				// No-op test stub.
-			},
 		},
 	]);
 
 	registerToolDisplayOverrides(api, () => DEFAULT_TOOL_DISPLAY_CONFIG);
-	await eventHandlers.session_start?.();
+	await eventHandlers.session_start?.({}, { cwd: TEST_CWD });
 
-	const byName = new Map(registeredTools.map((tool) => [tool.name, tool]));
-	assert.equal(
-		byName.get("mcp")?.promptSnippet,
-		"Discover, inspect, and call MCP tools across configured servers",
-	);
-	assert.deepEqual(byName.get("mcp")?.promptGuidelines, [
-		"Use mcp for MCP discovery first: search by capability, describe one exact tool, then call it.",
-	]);
-	assert.equal(
-		byName.get("exa_web_search_exa")?.promptSnippet,
-		"Search the web for current information",
-	);
-	assert.equal(byName.get("exa_web_search_exa")?.promptGuidelines, undefined);
+	const registeredNames = new Set(registeredTools.map((tool) => tool.name));
+	assert.equal(registeredNames.has("mcp"), false);
+	assert.equal(registeredNames.has("exa_web_search_exa"), false);
 });
 
 test("read-only ownership keeps summary line counts confined to read", () => {
@@ -251,26 +232,17 @@ test("read-only ownership keeps summary line counts confined to read", () => {
 	);
 });
 
-test("showTruncationHints=false suppresses backend truncation summaries across read/search/MCP modes", async () => {
+test("showTruncationHints=false suppresses backend truncation summaries across read/search modes", async () => {
 	const config = buildConfig({
 		readOutputMode: "summary",
 		searchOutputMode: "count",
 		mcpOutputMode: "summary",
 		showTruncationHints: false,
 	});
-	const { api, registeredTools, eventHandlers } = createExtensionApiStub([
-		{
-			name: "mcp",
-			description: "Unified MCP gateway for status, discovery, reconnects, and proxy tool calls.",
-			parameters: {},
-			execute(): void {
-				// No-op test stub.
-			},
-		},
-	]);
+	const { api, registeredTools, eventHandlers } = createExtensionApiStub();
 
 	registerToolDisplayOverrides(api, () => config);
-	await eventHandlers.session_start?.();
+	await eventHandlers.session_start?.({}, { cwd: TEST_CWD });
 
 	assert.equal(
 		renderToolResult(registeredTools.find((tool) => tool.name === "read"), {
@@ -286,13 +258,6 @@ test("showTruncationHints=false suppresses backend truncation summaries across r
 		}),
 		"↳ 1 match returned",
 	);
-	assert.equal(
-		renderToolResult(registeredTools.find((tool) => tool.name === "mcp"), {
-			text: "alpha\n",
-			details: { truncation: { truncated: true } },
-		}),
-		"↳ 1 line returned",
-	);
 });
 
 test("showRtkCompactionHints stays independent from showTruncationHints for summary modes", async () => {
@@ -303,16 +268,7 @@ test("showRtkCompactionHints stays independent from showTruncationHints for summ
 		showTruncationHints: false,
 		showRtkCompactionHints: true,
 	});
-	const { api, registeredTools, eventHandlers } = createExtensionApiStub([
-		{
-			name: "mcp",
-			description: "Unified MCP gateway for status, discovery, reconnects, and proxy tool calls.",
-			parameters: {},
-			execute(): void {
-				// No-op test stub.
-			},
-		},
-	]);
+	const { api, registeredTools, eventHandlers } = createExtensionApiStub();
 	const rtkDetails = {
 		rtkCompaction: {
 			applied: true,
@@ -321,7 +277,7 @@ test("showRtkCompactionHints stays independent from showTruncationHints for summ
 	};
 
 	registerToolDisplayOverrides(api, () => config);
-	await eventHandlers.session_start?.();
+	await eventHandlers.session_start?.({}, { cwd: TEST_CWD });
 
 	assert.match(
 		renderToolResult(registeredTools.find((tool) => tool.name === "read"), {
@@ -337,13 +293,6 @@ test("showRtkCompactionHints stays independent from showTruncationHints for summ
 		}),
 		/compacted by RTK • trimmed context/,
 	);
-	assert.match(
-		renderToolResult(registeredTools.find((tool) => tool.name === "mcp"), {
-			text: "alpha\n",
-			details: rtkDetails,
-		}),
-		/compacted by RTK • trimmed context/,
-	);
 });
 
 test("showRtkCompactionHints stays independent from showTruncationHints for preview modes", async () => {
@@ -355,16 +304,7 @@ test("showRtkCompactionHints stays independent from showTruncationHints for prev
 		showTruncationHints: false,
 		showRtkCompactionHints: true,
 	});
-	const { api, registeredTools, eventHandlers } = createExtensionApiStub([
-		{
-			name: "mcp",
-			description: "Unified MCP gateway for status, discovery, reconnects, and proxy tool calls.",
-			parameters: {},
-			execute(): void {
-				// No-op test stub.
-			},
-		},
-	]);
+	const { api, registeredTools, eventHandlers } = createExtensionApiStub();
 	const rtkDetails = {
 		rtkCompaction: {
 			applied: true,
@@ -375,7 +315,7 @@ test("showRtkCompactionHints stays independent from showTruncationHints for prev
 	};
 
 	registerToolDisplayOverrides(api, () => config);
-	await eventHandlers.session_start?.();
+	await eventHandlers.session_start?.({}, { cwd: TEST_CWD });
 
 	assert.match(
 		renderToolResult(registeredTools.find((tool) => tool.name === "read"), {
@@ -387,13 +327,6 @@ test("showRtkCompactionHints stays independent from showTruncationHints for prev
 	assert.match(
 		renderToolResult(registeredTools.find((tool) => tool.name === "grep"), {
 			text: "a.txt:1\nb.txt:2\n",
-			details: rtkDetails,
-		}),
-		/compacted by RTK: trimmed context • 1\/10 lines kept/,
-	);
-	assert.match(
-		renderToolResult(registeredTools.find((tool) => tool.name === "mcp"), {
-			text: "alpha\nbeta\n",
 			details: rtkDetails,
 		}),
 		/compacted by RTK: trimmed context • 1\/10 lines kept/,

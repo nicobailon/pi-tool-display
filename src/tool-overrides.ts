@@ -6,21 +6,21 @@ import type {
   GrepToolDetails,
   LsToolDetails,
   ReadToolDetails,
+  ToolDefinition,
   ToolRenderResultOptions,
-} from "@mariozechner/pi-coding-agent";
+} from "@earendil-works/pi-coding-agent";
 import {
-  createBashTool,
-  createEditTool,
-  createFindTool,
-  createGrepTool,
-  createLsTool,
-  createReadTool,
-  createWriteTool,
-  formatSize,
-} from "@mariozechner/pi-coding-agent";
-import { Text } from "@mariozechner/pi-tui";
+  createBashToolDefinition,
+  createEditToolDefinition,
+  createFindToolDefinition,
+  createGrepToolDefinition,
+  createLsToolDefinition,
+  createReadToolDefinition,
+  createWriteToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
 import { existsSync, readFileSync } from "node:fs";
-import { renderBashCall } from "./bash-display.js";
+import { renderBashCall } from "./bash-display.ts";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import {
@@ -33,36 +33,23 @@ import {
   sanitizeAnsiForThemedOutput,
   shortenPath,
   splitLines,
-} from "./render-utils.js";
-import { renderEditDiffResult, renderWriteDiffResult } from "./diff-renderer.js";
+} from "./render-utils.ts";
+import { renderEditDiffResult, renderWriteDiffResult } from "./diff-renderer.ts";
 import {
-  buildPromptSnippetFromDescription,
   extractPromptMetadata,
-  getTextField,
-  isMcpToolCandidate,
-  MCP_PROXY_PROMPT_GUIDELINES,
-  MCP_PROXY_PROMPT_SNIPPET,
   toRecord,
-} from "./tool-metadata.js";
+} from "./tool-metadata.ts";
 import type {
   BuiltInToolOverrideName,
   ToolDisplayConfig,
-} from "./types.js";
+} from "./types.ts";
 import {
   countWriteContentLines,
   getWriteContentSizeBytes,
   shouldRenderWriteCallSummary,
-} from "./write-display-utils.js";
+} from "./write-display-utils.ts";
 
-interface BuiltInTools {
-  read: ReturnType<typeof createReadTool>;
-  grep: ReturnType<typeof createGrepTool>;
-  find: ReturnType<typeof createFindTool>;
-  ls: ReturnType<typeof createLsTool>;
-  bash: ReturnType<typeof createBashTool>;
-  edit: ReturnType<typeof createEditTool>;
-  write: ReturnType<typeof createWriteTool>;
-}
+type BuiltInToolDefinitions = Record<BuiltInToolOverrideName, ToolDefinition<any, any, any>>;
 
 type ConfigGetter = () => ToolDisplayConfig;
 
@@ -91,7 +78,7 @@ interface WriteExecutionMeta {
   fileExistedBeforeWrite: boolean;
 }
 
-const builtInToolCache = new Map<string, BuiltInTools>();
+const builtInToolDefinitionCache = new Map<string, BuiltInToolDefinitions>();
 const RTK_COMPACTION_LABEL = "compacted by RTK";
 const WRITE_EXECUTION_META_STATE_KEY = "__piToolDisplayWriteExecutionMeta";
 
@@ -125,21 +112,21 @@ function cloneToolParameters<T>(parameters: T, seen = new WeakMap<object, unknow
   return clone as T;
 }
 
-function getBuiltInTools(cwd: string): BuiltInTools {
-  let tools = builtInToolCache.get(cwd);
-  if (!tools) {
-    tools = {
-      read: createReadTool(cwd),
-      grep: createGrepTool(cwd),
-      find: createFindTool(cwd),
-      ls: createLsTool(cwd),
-      bash: createBashTool(cwd),
-      edit: createEditTool(cwd),
-      write: createWriteTool(cwd),
+function getBuiltInToolDefinitions(cwd: string): BuiltInToolDefinitions {
+  let definitions = builtInToolDefinitionCache.get(cwd);
+  if (!definitions) {
+    definitions = {
+      read: createReadToolDefinition(cwd),
+      grep: createGrepToolDefinition(cwd),
+      find: createFindToolDefinition(cwd),
+      ls: createLsToolDefinition(cwd),
+      bash: createBashToolDefinition(cwd),
+      edit: createEditToolDefinition(cwd),
+      write: createWriteToolDefinition(cwd),
     };
-    builtInToolCache.set(cwd, tools);
+    builtInToolDefinitionCache.set(cwd, definitions);
   }
-  return tools;
+  return definitions;
 }
 
 function resolveWriteTargetPath(cwd: string, rawPath: string): string {
@@ -320,6 +307,27 @@ function formatLineCountSuffix(
   return theme.fg("muted", ` (${lineCount} ${pluralize(lineCount, "line")})`);
 }
 
+function formatByteSize(sizeBytes: number): string {
+  if (!Number.isFinite(sizeBytes) || sizeBytes < 0) {
+    return "0 B";
+  }
+
+  if (sizeBytes < 1024) {
+    return `${sizeBytes} B`;
+  }
+
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = sizeBytes / 1024;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex++;
+  }
+
+  const formatted = value >= 10 ? value.toFixed(0) : value.toFixed(1);
+  return `${formatted.replace(/\.0$/u, "")} ${units[unitIndex]}`;
+}
+
 function formatWriteCallSuffix(
   lineCount: number,
   sizeBytes: number,
@@ -327,7 +335,7 @@ function formatWriteCallSuffix(
 ): string {
   return theme.fg(
     "muted",
-    ` (${lineCount} ${pluralize(lineCount, "line")} • ${formatSize(sizeBytes)})`,
+    ` (${lineCount} ${pluralize(lineCount, "line")} • ${formatByteSize(sizeBytes)})`,
   );
 }
 
@@ -695,659 +703,494 @@ function renderSearchResult(
   return new Text(preview, 0, 0);
 }
 
-function resolveMcpProxyCallTarget(args: Record<string, unknown>): string {
-  const tool = getTextField(args, "tool");
-  const connect = getTextField(args, "connect");
-  const describe = getTextField(args, "describe");
-  const search = getTextField(args, "search");
-  const server = getTextField(args, "server");
-
-  if (tool) {
-    return server ? `call ${server}:${tool}` : `call ${tool}`;
-  }
-  if (connect) {
-    return `connect ${connect}`;
-  }
-  if (describe) {
-    return server ? `describe ${describe} @${server}` : `describe ${describe}`;
-  }
-  if (search) {
-    return server ? `search "${search}" @${server}` : `search "${search}"`;
-  }
-  if (server) {
-    return `tools ${server}`;
-  }
-  return "status";
-}
-
-function formatMcpCallLine(
-  toolName: string,
-  toolLabel: string,
-  args: Record<string, unknown>,
-  theme: RenderTheme,
-): Text {
-  const argCount = Object.keys(args).length;
-  const argSuffix =
-    argCount === 0
-      ? theme.fg("muted", " (no args)")
-      : theme.fg("muted", ` (${argCount} ${pluralize(argCount, "arg")})`);
-  const target =
-    toolName === "mcp"
-      ? resolveMcpProxyCallTarget(args)
-      : toolLabel.startsWith("MCP ")
-        ? toolLabel.slice("MCP ".length)
-        : toolLabel;
-
-  return new Text(
-    `${theme.fg("toolTitle", theme.bold("MCP"))} ${theme.fg("accent", target)}${argSuffix}`,
-    0,
-    0,
-  );
-}
-
-function getMcpTruncationDetails(details: unknown): {
-  truncated: boolean;
-  fullOutputPath?: string;
-} {
-  const detailRecord = toRecord(details);
-  const truncation = toRecord(detailRecord.truncation);
-
-  const fullOutputPath =
-    typeof truncation.fullOutputPath === "string"
-      ? truncation.fullOutputPath
-      : typeof detailRecord.fullOutputPath === "string"
-        ? detailRecord.fullOutputPath
-        : undefined;
-
-  return {
-    truncated: truncation.truncated === true,
-    fullOutputPath,
-  };
-}
-
-function renderMcpResult(
-  result: {
-    content: Array<{ type: string; text?: string }>;
-    details?: unknown;
-  },
-  options: ToolRenderResultOptions,
-  config: ToolDisplayConfig,
-  theme: RenderTheme,
-): Text {
-  if (options.isPartial) {
-    return new Text(theme.fg("warning", "running..."), 0, 0);
-  }
-
-  if (config.mcpOutputMode === "hidden") {
-    return new Text("", 0, 0);
-  }
-
-  const lines = prepareOutputLines(extractTextOutput(result), options);
-  const truncation = getMcpTruncationDetails(result.details);
-
-  if (config.mcpOutputMode === "summary") {
-    const lineCount = countNonEmptyLines(lines);
-    let summary = theme.fg(
-      "muted",
-      `↳ ${lineCount} ${pluralize(lineCount, "line")} returned`,
-    );
-    if (config.showTruncationHints && truncation.truncated) {
-      summary += theme.fg("warning", " • truncated");
-    }
-    summary += formatRtkSummarySuffix(result.details, config, theme);
-    return new Text(summary, 0, 0);
-  }
-
-  const maxLines = options.expanded
-    ? getExpandedPreviewLineLimit(lines, config)
-    : config.previewLines;
-  let preview = buildPreviewText(lines, maxLines, theme, options.expanded);
-  if (
-    config.showTruncationHints &&
-    (truncation.truncated || truncation.fullOutputPath)
-  ) {
-    const hints: string[] = [];
-    if (truncation.truncated) {
-      hints.push("truncated by backend limits");
-    }
-    if (truncation.fullOutputPath) {
-      hints.push(`full output: ${truncation.fullOutputPath}`);
-    }
-    preview += `\n${theme.fg("warning", `(${hints.join(" • ")})`)}`;
-  }
-
-  preview += formatRtkPreviewHint(result.details, config, theme);
-  if (options.expanded) {
-    preview += formatExpandedPreviewCapHint(lines, config, theme);
-  }
-
-  return new Text(preview, 0, 0);
-}
-
 export function registerToolDisplayOverrides(
   pi: ExtensionAPI,
   getConfig: ConfigGetter,
 ): void {
-  const bootstrapTools = getBuiltInTools(process.cwd());
-  const builtInPromptMetadata = {
-    read: extractPromptMetadata(bootstrapTools.read),
-    grep: extractPromptMetadata(bootstrapTools.grep),
-    find: extractPromptMetadata(bootstrapTools.find),
-    ls: extractPromptMetadata(bootstrapTools.ls),
-    bash: extractPromptMetadata(bootstrapTools.bash),
-    edit: extractPromptMetadata(bootstrapTools.edit),
-    write: extractPromptMetadata(bootstrapTools.write),
-  };
-  const clonedParameters = {
-    read: cloneToolParameters(bootstrapTools.read.parameters),
-    grep: cloneToolParameters(bootstrapTools.grep.parameters),
-    find: cloneToolParameters(bootstrapTools.find.parameters),
-    ls: cloneToolParameters(bootstrapTools.ls.parameters),
-    bash: cloneToolParameters(bootstrapTools.bash.parameters),
-    edit: cloneToolParameters(bootstrapTools.edit.parameters),
-    write: cloneToolParameters(bootstrapTools.write.parameters),
-  };
   const writeExecutionMetaByToolCallId = new Map<string, WriteExecutionMeta>();
+  let registeredBuiltInOverrides = false;
 
-  const registerIfOwned = (
-    toolName: BuiltInToolOverrideName,
-    register: () => void,
-  ): void => {
-    if (getConfig().registerToolOverrides[toolName]) {
-      register();
-    }
-  };
-
-  registerIfOwned("read", () => {
-    pi.registerTool({
-      name: "read",
-      label: "read",
-      description: bootstrapTools.read.description,
-      ...builtInPromptMetadata.read,
-      parameters: clonedParameters.read,
-      prepareArguments: bootstrapTools.read.prepareArguments,
-      async execute(toolCallId, params, signal, onUpdate, ctx) {
-        return getBuiltInTools(ctx.cwd).read.execute(
-          toolCallId,
-          params,
-          signal,
-          onUpdate,
-        );
-      },
-      renderCall(args, theme) {
-        const path = shortenPath(getToolPathArg(args));
-        const offset = getNumericField(args, "offset");
-        const limit = getNumericField(args, "limit");
-        let suffix = "";
-        if (offset !== undefined || limit !== undefined) {
-          const from = offset ?? 1;
-          const to =
-            limit !== undefined ? from + limit - 1 : undefined;
-          suffix = to ? `:${from}-${to}` : `:${from}`;
-        }
-        const line = `${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", path || "...")}${theme.fg("warning", suffix)}`;
-        return new Text(line, 0, 0);
-      },
-      renderResult(result, options, theme) {
-        if (options.isPartial) {
-          return new Text(theme.fg("warning", "reading..."), 0, 0);
-        }
-
-        const config = getConfig();
-        if (config.readOutputMode === "hidden") {
-          return new Text("", 0, 0);
-        }
-
-        const details = result.details as ReadToolDetails | undefined;
-        const rawOutput = extractTextOutput(result);
-        const lines = prepareOutputLines(rawOutput, options);
-
-        if (config.readOutputMode === "summary") {
-          const summaryLines = compactOutputLines(splitLines(rawOutput), {
-            expanded: true,
-          });
-          let summary = formatReadSummary(
-            summaryLines,
-            details,
-            theme,
-            config.showTruncationHints,
-          );
-          summary += formatRtkSummarySuffix(result.details, config, theme);
-          return new Text(summary, 0, 0);
-        }
-
-        const maxLines = options.expanded
-          ? getExpandedPreviewLineLimit(lines, config)
-          : config.previewLines;
-        let preview = buildPreviewText(lines, maxLines, theme, options.expanded);
-        if (config.showTruncationHints && details?.truncation?.truncated) {
-          preview += `\n${theme.fg("warning", "(truncated by backend limits)")}`;
-        }
-        preview += formatRtkPreviewHint(result.details, config, theme);
-        if (options.expanded) {
-          preview += formatExpandedPreviewCapHint(lines, config, theme);
-        }
-        return new Text(preview, 0, 0);
-      },
-    });
-  });
-
-  registerIfOwned("grep", () => {
-    pi.registerTool({
-      name: "grep",
-    label: "grep",
-    description: bootstrapTools.grep.description,
-    ...builtInPromptMetadata.grep,
-    parameters: clonedParameters.grep,
-    prepareArguments: bootstrapTools.grep.prepareArguments,
-    async execute(toolCallId, params, signal, onUpdate, ctx) {
-      return getBuiltInTools(ctx.cwd).grep.execute(
-        toolCallId,
-        params,
-        signal,
-        onUpdate,
-      );
-    },
-    renderCall(args, theme) {
-      const scope = shortenPath(args.path || ".");
-      const globSuffix = args.glob ? ` (${args.glob})` : "";
-      const limitSuffix =
-        args.limit !== undefined ? ` limit ${args.limit}` : "";
-      const line = `${theme.fg("toolTitle", theme.bold("grep"))} ${theme.fg("accent", `/${args.pattern}/`)}${theme.fg("muted", ` in ${scope}${globSuffix}${limitSuffix}`)}`;
-      return new Text(line, 0, 0);
-    },
-    renderResult(result, options, theme) {
-      const config = getConfig();
-      const details = result.details as GrepToolDetails | undefined;
-      return renderSearchResult(
-        result,
-        options,
-        config,
-        theme,
-        "match",
-        details,
-        "matches",
-      );
-    },
-    });
-  });
-
-  registerIfOwned("find", () => {
-    pi.registerTool({
-      name: "find",
-    label: "find",
-    description: bootstrapTools.find.description,
-    ...builtInPromptMetadata.find,
-    parameters: clonedParameters.find,
-    prepareArguments: bootstrapTools.find.prepareArguments,
-    async execute(toolCallId, params, signal, onUpdate, ctx) {
-      return getBuiltInTools(ctx.cwd).find.execute(
-        toolCallId,
-        params,
-        signal,
-        onUpdate,
-      );
-    },
-    renderCall(args, theme) {
-      const scope = shortenPath(args.path || ".");
-      const limitSuffix =
-        args.limit !== undefined ? ` (limit ${args.limit})` : "";
-      const line = `${theme.fg("toolTitle", theme.bold("find"))} ${theme.fg("accent", args.pattern)}${theme.fg("muted", ` in ${scope}${limitSuffix}`)}`;
-      return new Text(line, 0, 0);
-    },
-    renderResult(result, options, theme) {
-      const config = getConfig();
-      const details = result.details as FindToolDetails | undefined;
-      return renderSearchResult(
-        result,
-        options,
-        config,
-        theme,
-        "result",
-        details,
-      );
-    },
-    });
-  });
-
-  registerIfOwned("ls", () => {
-    pi.registerTool({
-      name: "ls",
-    label: "ls",
-    description: bootstrapTools.ls.description,
-    ...builtInPromptMetadata.ls,
-    parameters: clonedParameters.ls,
-    prepareArguments: bootstrapTools.ls.prepareArguments,
-    async execute(toolCallId, params, signal, onUpdate, ctx) {
-      return getBuiltInTools(ctx.cwd).ls.execute(
-        toolCallId,
-        params,
-        signal,
-        onUpdate,
-      );
-    },
-    renderCall(args, theme) {
-      const scope = shortenPath(args.path || ".");
-      const limitSuffix =
-        args.limit !== undefined ? ` (limit ${args.limit})` : "";
-      const line = `${theme.fg("toolTitle", theme.bold("ls"))} ${theme.fg("accent", scope)}${theme.fg("muted", limitSuffix)}`;
-      return new Text(line, 0, 0);
-    },
-    renderResult(result, options, theme) {
-      const config = getConfig();
-      const details = result.details as LsToolDetails | undefined;
-      return renderSearchResult(
-        result,
-        options,
-        config,
-        theme,
-        "entry",
-        details,
-        "entries",
-      );
-    },
-    });
-  });
-
-  registerIfOwned("edit", () => {
-    pi.registerTool({
-      name: "edit",
-    label: "edit",
-    description: bootstrapTools.edit.description,
-    ...builtInPromptMetadata.edit,
-    parameters: clonedParameters.edit,
-    prepareArguments: bootstrapTools.edit.prepareArguments,
-    async execute(toolCallId, params, signal, onUpdate, ctx) {
-      return getBuiltInTools(ctx.cwd).edit.execute(
-        toolCallId,
-        params,
-        signal,
-        onUpdate,
-      );
-    },
-    renderCall(args, theme) {
-      const path = shortenPath(getToolPathArg(args));
-      const lineCount = getEditLineCount(args);
-      return new Text(
-        `${theme.fg("toolTitle", theme.bold("edit"))} ${theme.fg("accent", path || "...")}${formatLineCountSuffix(lineCount, theme)}`,
-        0,
-        0,
-      );
-    },
-    renderResult(result, options, theme, context) {
-      const lineCount = getEditLineCount(context?.args);
-      if (options.isPartial) {
-        return new Text(
-          formatInProgressLineCount("editing", lineCount, theme),
-          0,
-          0,
-        );
-      }
-
-      const fallbackText = extractTextOutput(result);
-      if (isToolError(result, context)) {
-        const error = fallbackText || "Edit failed.";
-        return new Text(theme.fg("error", error), 0, 0);
-      }
-
-      const config = getConfig();
-      const details = result.details as EditToolDetails | undefined;
-      return renderEditDiffResult(
-        details,
-        { expanded: options.expanded, filePath: getToolPathArg(context?.args) },
-        config,
-        theme,
-        fallbackText,
-      );
-    },
-    });
-  });
-
-  registerIfOwned("write", () => {
-    pi.registerTool({
-      name: "write",
-    label: "write",
-    description: bootstrapTools.write.description,
-    ...builtInPromptMetadata.write,
-    parameters: clonedParameters.write,
-    prepareArguments: bootstrapTools.write.prepareArguments,
-    async execute(toolCallId, params, signal, onUpdate, ctx) {
-      const previous = captureExistingWriteContent(ctx.cwd, params.path);
-      writeExecutionMetaByToolCallId.set(toolCallId, {
-        fileExistedBeforeWrite: previous.existed,
-        previousContent: previous.content,
-      });
-
-      return getBuiltInTools(ctx.cwd).write.execute(
-        toolCallId,
-        params,
-        signal,
-        onUpdate,
-      );
-    },
-    renderCall(args, theme) {
-      const content = getToolContentArg(args);
-      const lineCount = countWriteContentLines(content);
-      const sizeBytes = getWriteContentSizeBytes(content);
-      const path = shortenPath(getToolPathArg(args));
-      const suffix = shouldRenderWriteCallSummary({
-        hasContent: content !== undefined,
-        hasDetailedResultHeader: false,
-      })
-        ? formatWriteCallSuffix(lineCount, sizeBytes, theme)
-        : "";
-      return new Text(
-        `${theme.fg("toolTitle", theme.bold("write"))} ${theme.fg("accent", path || "...")}${suffix}`,
-        0,
-        0,
-      );
-    },
-    renderResult(result, options, theme, context) {
-      const content = getToolContentArg(context?.args);
-      const lineCount = countWriteContentLines(content);
-      if (options.isPartial) {
-        return new Text(
-          formatInProgressLineCount("writing", lineCount, theme),
-          0,
-          0,
-        );
-      }
-
-      const fallbackText = extractTextOutput(result);
-      if (isToolError(result, context)) {
-        const error = fallbackText || "Write failed.";
-        return new Text(theme.fg("error", error), 0, 0);
-      }
-
-      const config = getConfig();
-      const executionMeta = getWriteExecutionMeta(
-        context,
-        writeExecutionMetaByToolCallId,
-      );
-      return renderWriteDiffResult(
-        content,
-        {
-          expanded: options.expanded,
-          filePath: getToolPathArg(context?.args),
-          previousContent: executionMeta?.previousContent,
-          fileExistedBeforeWrite: executionMeta?.fileExistedBeforeWrite ?? false,
-        },
-        config,
-        theme,
-        fallbackText,
-      );
-    },
-    });
-  });
-
-  registerIfOwned("bash", () => {
-    pi.registerTool({
-      name: "bash",
-    label: "bash",
-    description: bootstrapTools.bash.description,
-    ...builtInPromptMetadata.bash,
-    parameters: clonedParameters.bash,
-    prepareArguments: bootstrapTools.bash.prepareArguments,
-    async execute(toolCallId, params, signal, onUpdate, ctx) {
-      return getBuiltInTools(ctx.cwd).bash.execute(
-        toolCallId,
-        params,
-        signal,
-        onUpdate,
-      );
-    },
-    renderCall(args, theme, context) {
-      return renderBashCall(args, theme, context);
-    },
-    renderResult(result, options, theme, context) {
-      const config = getConfig();
-      const details = result.details as BashToolDetails | undefined;
-      const rawOutput = extractTextOutput(result);
-
-      if (options.isPartial) {
-        return renderBashLivePreview(rawOutput, options, config, theme, details);
-      }
-
-      if (isToolError(result, context)) {
-        return renderBashErrorResult(rawOutput, options, config, theme, details);
-      }
-
-      const lines = prepareOutputLines(rawOutput, options);
-
-      if (lines.length === 0) {
-        let text = formatBashNoOutputLine(getStringField(context?.args, "command"), theme);
-        if (config.showTruncationHints) {
-          text += formatBashTruncationHints(details, theme);
-        }
-        return new Text(text, 0, 0);
-      }
-
-      if (config.bashOutputMode === "summary") {
-        let summary = formatBashSummary(
-          lines,
-          details,
-          theme,
-          config.showTruncationHints,
-        );
-        if (config.showTruncationHints) {
-          summary += formatBashTruncationHints(details, theme);
-        }
-        return new Text(summary, 0, 0);
-      }
-
-      if (config.bashOutputMode === "preview") {
-        const maxLines = options.expanded
-          ? getExpandedPreviewLineLimit(lines, config)
-          : config.previewLines;
-        let preview = buildPreviewText(lines, maxLines, theme, options.expanded);
-        if (config.showTruncationHints) {
-          preview += formatBashTruncationHints(details, theme);
-        }
-        if (options.expanded) {
-          preview += formatExpandedPreviewCapHint(lines, config, theme);
-        }
-        return new Text(preview, 0, 0);
-      }
-
-      if (!options.expanded && config.bashCollapsedLines === 0) {
-        let hidden = theme.fg("muted", "↳ output hidden");
-        if (config.showTruncationHints) {
-          hidden += formatBashTruncationHints(details, theme);
-        }
-        return new Text(hidden, 0, 0);
-      }
-
-      const maxLines = options.expanded
-        ? lines.length
-        : config.bashCollapsedLines;
-      let text = buildPreviewText(lines, maxLines, theme, options.expanded);
-      if (config.showTruncationHints) {
-        text += formatBashTruncationHints(details, theme);
-      }
-      return new Text(text, 0, 0);
-    },
-    });
-  });
-
-  const wrappedMcpToolNames = new Set<string>();
-
-  const registerMcpToolOverrides = (): void => {
-    let allTools: unknown[] = [];
-    try {
-      allTools = pi.getAllTools();
-    } catch {
+  const registerBuiltInOverrides = (cwd: string): void => {
+    if (registeredBuiltInOverrides) {
       return;
     }
 
-    for (const candidate of allTools) {
-      if (!isMcpToolCandidate(candidate)) {
-        continue;
+    const builtInDefinitions = getBuiltInToolDefinitions(cwd);
+    const builtInPromptMetadata = {
+      read: extractPromptMetadata(builtInDefinitions.read),
+      grep: extractPromptMetadata(builtInDefinitions.grep),
+      find: extractPromptMetadata(builtInDefinitions.find),
+      ls: extractPromptMetadata(builtInDefinitions.ls),
+      bash: extractPromptMetadata(builtInDefinitions.bash),
+      edit: extractPromptMetadata(builtInDefinitions.edit),
+      write: extractPromptMetadata(builtInDefinitions.write),
+    };
+    const clonedParameters = {
+      read: cloneToolParameters(builtInDefinitions.read.parameters),
+      grep: cloneToolParameters(builtInDefinitions.grep.parameters),
+      find: cloneToolParameters(builtInDefinitions.find.parameters),
+      ls: cloneToolParameters(builtInDefinitions.ls.parameters),
+      bash: cloneToolParameters(builtInDefinitions.bash.parameters),
+      edit: cloneToolParameters(builtInDefinitions.edit.parameters),
+      write: cloneToolParameters(builtInDefinitions.write.parameters),
+    };
+
+    const registerIfOwned = (
+      toolName: BuiltInToolOverrideName,
+      register: () => void,
+    ): void => {
+      if (getConfig().registerToolOverrides[toolName]) {
+        register();
       }
+    };
 
-      const toolName = getTextField(candidate, "name");
-      if (!toolName || wrappedMcpToolNames.has(toolName)) {
-        continue;
-      }
-
-      const toolRecord = toRecord(candidate);
-      const executeCandidate = toolRecord.execute;
-      if (typeof executeCandidate !== "function") {
-        continue;
-      }
-
-      const executeDelegate = executeCandidate as (...args: unknown[]) => unknown;
-      const prepareArgumentsDelegate =
-        typeof toolRecord.prepareArguments === "function"
-          ? (toolRecord.prepareArguments as (args: unknown) => unknown)
-          : undefined;
-      const toolLabel =
-        getTextField(candidate, "label") ||
-        (toolName === "mcp" ? "MCP Proxy" : `MCP ${toolName}`);
-      const toolDescription =
-        getTextField(candidate, "description") || "MCP tool";
-      const parameters = toRecord(toolRecord.parameters);
-
-      const promptMetadata =
-        toolName === "mcp"
-          ? {
-              promptSnippet: MCP_PROXY_PROMPT_SNIPPET,
-              promptGuidelines: [...MCP_PROXY_PROMPT_GUIDELINES],
-            }
-          : {
-              promptSnippet: buildPromptSnippetFromDescription(
-                toolDescription,
-                `Call MCP tool '${toolName}'.`,
-              ),
-            };
-
+    registerIfOwned("read", () => {
+      const base = builtInDefinitions.read;
       pi.registerTool({
-        name: toolName,
-        label: toolLabel,
-        description: toolDescription,
-        ...promptMetadata,
-        parameters,
-        prepareArguments: prepareArgumentsDelegate,
+        name: "read",
+        label: base.label,
+        description: base.description,
+        ...builtInPromptMetadata.read,
+        parameters: clonedParameters.read,
+        prepareArguments: base.prepareArguments,
+        executionMode: base.executionMode,
+        renderShell: base.renderShell,
         async execute(toolCallId, params, signal, onUpdate, ctx) {
-          return await Promise.resolve(
-            executeDelegate(toolCallId, params, signal, onUpdate, ctx),
+          return getBuiltInToolDefinitions(ctx.cwd).read.execute(
+            toolCallId,
+            params,
+            signal,
+            onUpdate,
+            ctx,
           );
         },
         renderCall(args, theme) {
-          return formatMcpCallLine(toolName, toolLabel, toRecord(args), theme);
+          const path = shortenPath(getToolPathArg(args));
+          const offset = getNumericField(args, "offset");
+          const limit = getNumericField(args, "limit");
+          let suffix = "";
+          if (offset !== undefined || limit !== undefined) {
+            const from = offset ?? 1;
+            const to =
+              limit !== undefined ? from + limit - 1 : undefined;
+            suffix = to ? `:${from}-${to}` : `:${from}`;
+          }
+          const line = `${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", path || "...")}${theme.fg("warning", suffix)}`;
+          return new Text(line, 0, 0);
         },
         renderResult(result, options, theme) {
-          return renderMcpResult(result, options, getConfig(), theme);
+          if (options.isPartial) {
+            return new Text(theme.fg("warning", "reading..."), 0, 0);
+          }
+
+          const config = getConfig();
+          if (config.readOutputMode === "hidden") {
+            return new Text("", 0, 0);
+          }
+
+          const details = result.details as ReadToolDetails | undefined;
+          const rawOutput = extractTextOutput(result);
+          const lines = prepareOutputLines(rawOutput, options);
+
+          if (config.readOutputMode === "summary") {
+            const summaryLines = compactOutputLines(splitLines(rawOutput), {
+              expanded: true,
+            });
+            let summary = formatReadSummary(
+              summaryLines,
+              details,
+              theme,
+              config.showTruncationHints,
+            );
+            summary += formatRtkSummarySuffix(result.details, config, theme);
+            return new Text(summary, 0, 0);
+          }
+
+          const maxLines = options.expanded
+            ? getExpandedPreviewLineLimit(lines, config)
+            : config.previewLines;
+          let preview = buildPreviewText(lines, maxLines, theme, options.expanded);
+          if (config.showTruncationHints && details?.truncation?.truncated) {
+            preview += `\n${theme.fg("warning", "(truncated by backend limits)")}`;
+          }
+          preview += formatRtkPreviewHint(result.details, config, theme);
+          if (options.expanded) {
+            preview += formatExpandedPreviewCapHint(lines, config, theme);
+          }
+          return new Text(preview, 0, 0);
         },
       });
+    });
 
-      wrappedMcpToolNames.add(toolName);
-    }
+    registerIfOwned("grep", () => {
+      const base = builtInDefinitions.grep;
+      pi.registerTool({
+        name: "grep",
+        label: base.label,
+        description: base.description,
+        ...builtInPromptMetadata.grep,
+        parameters: clonedParameters.grep,
+        prepareArguments: base.prepareArguments,
+        executionMode: base.executionMode,
+        renderShell: base.renderShell,
+        async execute(toolCallId, params, signal, onUpdate, ctx) {
+          return getBuiltInToolDefinitions(ctx.cwd).grep.execute(
+            toolCallId,
+            params,
+            signal,
+            onUpdate,
+            ctx,
+          );
+        },
+        renderCall(args, theme) {
+          const scope = shortenPath(args.path || ".");
+          const globSuffix = args.glob ? ` (${args.glob})` : "";
+          const limitSuffix =
+            args.limit !== undefined ? ` limit ${args.limit}` : "";
+          const line = `${theme.fg("toolTitle", theme.bold("grep"))} ${theme.fg("accent", `/${args.pattern}/`)}${theme.fg("muted", ` in ${scope}${globSuffix}${limitSuffix}`)}`;
+          return new Text(line, 0, 0);
+        },
+        renderResult(result, options, theme) {
+          const config = getConfig();
+          const details = result.details as GrepToolDetails | undefined;
+          return renderSearchResult(
+            result,
+            options,
+            config,
+            theme,
+            "match",
+            details,
+            "matches",
+          );
+        },
+      });
+    });
+
+    registerIfOwned("find", () => {
+      const base = builtInDefinitions.find;
+      pi.registerTool({
+        name: "find",
+        label: base.label,
+        description: base.description,
+        ...builtInPromptMetadata.find,
+        parameters: clonedParameters.find,
+        prepareArguments: base.prepareArguments,
+        executionMode: base.executionMode,
+        renderShell: base.renderShell,
+        async execute(toolCallId, params, signal, onUpdate, ctx) {
+          return getBuiltInToolDefinitions(ctx.cwd).find.execute(
+            toolCallId,
+            params,
+            signal,
+            onUpdate,
+            ctx,
+          );
+        },
+        renderCall(args, theme) {
+          const scope = shortenPath(args.path || ".");
+          const limitSuffix =
+            args.limit !== undefined ? ` (limit ${args.limit})` : "";
+          const line = `${theme.fg("toolTitle", theme.bold("find"))} ${theme.fg("accent", args.pattern)}${theme.fg("muted", ` in ${scope}${limitSuffix}`)}`;
+          return new Text(line, 0, 0);
+        },
+        renderResult(result, options, theme) {
+          const config = getConfig();
+          const details = result.details as FindToolDetails | undefined;
+          return renderSearchResult(
+            result,
+            options,
+            config,
+            theme,
+            "result",
+            details,
+          );
+        },
+      });
+    });
+
+    registerIfOwned("ls", () => {
+      const base = builtInDefinitions.ls;
+      pi.registerTool({
+        name: "ls",
+        label: base.label,
+        description: base.description,
+        ...builtInPromptMetadata.ls,
+        parameters: clonedParameters.ls,
+        prepareArguments: base.prepareArguments,
+        executionMode: base.executionMode,
+        renderShell: base.renderShell,
+        async execute(toolCallId, params, signal, onUpdate, ctx) {
+          return getBuiltInToolDefinitions(ctx.cwd).ls.execute(
+            toolCallId,
+            params,
+            signal,
+            onUpdate,
+            ctx,
+          );
+        },
+        renderCall(args, theme) {
+          const scope = shortenPath(args.path || ".");
+          const limitSuffix =
+            args.limit !== undefined ? ` (limit ${args.limit})` : "";
+          const line = `${theme.fg("toolTitle", theme.bold("ls"))} ${theme.fg("accent", scope)}${theme.fg("muted", limitSuffix)}`;
+          return new Text(line, 0, 0);
+        },
+        renderResult(result, options, theme) {
+          const config = getConfig();
+          const details = result.details as LsToolDetails | undefined;
+          return renderSearchResult(
+            result,
+            options,
+            config,
+            theme,
+            "entry",
+            details,
+            "entries",
+          );
+        },
+      });
+    });
+
+    registerIfOwned("edit", () => {
+      const base = builtInDefinitions.edit;
+      pi.registerTool({
+        name: "edit",
+        label: base.label,
+        description: base.description,
+        ...builtInPromptMetadata.edit,
+        parameters: clonedParameters.edit,
+        prepareArguments: base.prepareArguments,
+        executionMode: base.executionMode,
+        renderShell: base.renderShell,
+        async execute(toolCallId, params, signal, onUpdate, ctx) {
+          return getBuiltInToolDefinitions(ctx.cwd).edit.execute(
+            toolCallId,
+            params,
+            signal,
+            onUpdate,
+            ctx,
+          );
+        },
+        renderCall(args, theme) {
+          const path = shortenPath(getToolPathArg(args));
+          const lineCount = getEditLineCount(args);
+          return new Text(
+            `${theme.fg("toolTitle", theme.bold("edit"))} ${theme.fg("accent", path || "...")}${formatLineCountSuffix(lineCount, theme)}`,
+            0,
+            0,
+          );
+        },
+        renderResult(result, options, theme, context) {
+          const lineCount = getEditLineCount(context?.args);
+          if (options.isPartial) {
+            return new Text(
+              formatInProgressLineCount("editing", lineCount, theme),
+              0,
+              0,
+            );
+          }
+
+          const fallbackText = extractTextOutput(result);
+          if (isToolError(result, context)) {
+            const error = fallbackText || "Edit failed.";
+            return new Text(theme.fg("error", error), 0, 0);
+          }
+
+          const config = getConfig();
+          const details = result.details as EditToolDetails | undefined;
+          return renderEditDiffResult(
+            details,
+            { expanded: options.expanded, filePath: getToolPathArg(context?.args) },
+            config,
+            theme,
+            fallbackText,
+          );
+        },
+      });
+    });
+
+    registerIfOwned("write", () => {
+      const base = builtInDefinitions.write;
+      pi.registerTool({
+        name: "write",
+        label: base.label,
+        description: base.description,
+        ...builtInPromptMetadata.write,
+        parameters: clonedParameters.write,
+        prepareArguments: base.prepareArguments,
+        executionMode: base.executionMode,
+        renderShell: base.renderShell,
+        async execute(toolCallId, params, signal, onUpdate, ctx) {
+          const previous = captureExistingWriteContent(ctx.cwd, params.path);
+          writeExecutionMetaByToolCallId.set(toolCallId, {
+            fileExistedBeforeWrite: previous.existed,
+            previousContent: previous.content,
+          });
+
+          return getBuiltInToolDefinitions(ctx.cwd).write.execute(
+            toolCallId,
+            params,
+            signal,
+            onUpdate,
+            ctx,
+          );
+        },
+        renderCall(args, theme) {
+          const content = getToolContentArg(args);
+          const lineCount = countWriteContentLines(content);
+          const sizeBytes = getWriteContentSizeBytes(content);
+          const path = shortenPath(getToolPathArg(args));
+          const suffix = shouldRenderWriteCallSummary({
+            hasContent: content !== undefined,
+            hasDetailedResultHeader: false,
+          })
+            ? formatWriteCallSuffix(lineCount, sizeBytes, theme)
+            : "";
+          return new Text(
+            `${theme.fg("toolTitle", theme.bold("write"))} ${theme.fg("accent", path || "...")}${suffix}`,
+            0,
+            0,
+          );
+        },
+        renderResult(result, options, theme, context) {
+          const content = getToolContentArg(context?.args);
+          const lineCount = countWriteContentLines(content);
+          if (options.isPartial) {
+            return new Text(
+              formatInProgressLineCount("writing", lineCount, theme),
+              0,
+              0,
+            );
+          }
+
+          const fallbackText = extractTextOutput(result);
+          if (isToolError(result, context)) {
+            const error = fallbackText || "Write failed.";
+            return new Text(theme.fg("error", error), 0, 0);
+          }
+
+          const config = getConfig();
+          const executionMeta = getWriteExecutionMeta(
+            context,
+            writeExecutionMetaByToolCallId,
+          );
+          return renderWriteDiffResult(
+            content,
+            {
+              expanded: options.expanded,
+              filePath: getToolPathArg(context?.args),
+              previousContent: executionMeta?.previousContent,
+              fileExistedBeforeWrite: executionMeta?.fileExistedBeforeWrite ?? false,
+            },
+            config,
+            theme,
+            fallbackText,
+          );
+        },
+      });
+    });
+
+    registerIfOwned("bash", () => {
+      const base = builtInDefinitions.bash;
+      pi.registerTool({
+        name: "bash",
+        label: base.label,
+        description: base.description,
+        ...builtInPromptMetadata.bash,
+        parameters: clonedParameters.bash,
+        prepareArguments: base.prepareArguments,
+        executionMode: base.executionMode,
+        renderShell: base.renderShell,
+        async execute(toolCallId, params, signal, onUpdate, ctx) {
+          return getBuiltInToolDefinitions(ctx.cwd).bash.execute(
+            toolCallId,
+            params,
+            signal,
+            onUpdate,
+            ctx,
+          );
+        },
+        renderCall(args, theme, context) {
+          return renderBashCall(args, theme, context);
+        },
+        renderResult(result, options, theme, context) {
+          const config = getConfig();
+          const details = result.details as BashToolDetails | undefined;
+          const rawOutput = extractTextOutput(result);
+
+          if (options.isPartial) {
+            return renderBashLivePreview(rawOutput, options, config, theme, details);
+          }
+
+          if (isToolError(result, context)) {
+            return renderBashErrorResult(rawOutput, options, config, theme, details);
+          }
+
+          const lines = prepareOutputLines(rawOutput, options);
+
+          if (lines.length === 0) {
+            let text = formatBashNoOutputLine(getStringField(context?.args, "command"), theme);
+            if (config.showTruncationHints) {
+              text += formatBashTruncationHints(details, theme);
+            }
+            return new Text(text, 0, 0);
+          }
+
+          if (config.bashOutputMode === "summary") {
+            let summary = formatBashSummary(
+              lines,
+              details,
+              theme,
+              config.showTruncationHints,
+            );
+            if (config.showTruncationHints) {
+              summary += formatBashTruncationHints(details, theme);
+            }
+            return new Text(summary, 0, 0);
+          }
+
+          if (config.bashOutputMode === "preview") {
+            const maxLines = options.expanded
+              ? getExpandedPreviewLineLimit(lines, config)
+              : config.previewLines;
+            let preview = buildPreviewText(lines, maxLines, theme, options.expanded);
+            if (config.showTruncationHints) {
+              preview += formatBashTruncationHints(details, theme);
+            }
+            if (options.expanded) {
+              preview += formatExpandedPreviewCapHint(lines, config, theme);
+            }
+            return new Text(preview, 0, 0);
+          }
+
+          if (!options.expanded && config.bashCollapsedLines === 0) {
+            let hidden = theme.fg("muted", "↳ output hidden");
+            if (config.showTruncationHints) {
+              hidden += formatBashTruncationHints(details, theme);
+            }
+            return new Text(hidden, 0, 0);
+          }
+
+          const maxLines = options.expanded
+            ? lines.length
+            : config.bashCollapsedLines;
+          let text = buildPreviewText(lines, maxLines, theme, options.expanded);
+          if (config.showTruncationHints) {
+            text += formatBashTruncationHints(details, theme);
+          }
+          return new Text(text, 0, 0);
+        },
+      });
+    });
+
+    registeredBuiltInOverrides = true;
   };
 
-  pi.on("session_start", async () => {
-    registerMcpToolOverrides();
+  pi.on("session_start", async (_event, ctx) => {
+    registerBuiltInOverrides(ctx.cwd);
   });
-  pi.on("before_agent_start", async () => {
-    registerMcpToolOverrides();
+
+  pi.on("before_agent_start", async (_event, ctx) => {
+    registerBuiltInOverrides(ctx.cwd);
   });
 }

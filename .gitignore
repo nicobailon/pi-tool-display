@@ -5,3 +5,5 @@ dist/
 coverage/
 config.json
 *.tmp
+
+package-lock.json

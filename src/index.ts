@@ -1,25 +1,25 @@
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
-} from "@mariozechner/pi-coding-agent";
+} from "@earendil-works/pi-coding-agent";
 import {
   loadToolDisplayConfig,
   normalizeToolDisplayConfig,
   saveToolDisplayConfig,
-} from "./config-store.js";
+} from "./config-store.ts";
 import {
   applyCapabilityConfigGuards,
   detectToolDisplayCapabilities,
   type ToolDisplayCapabilities,
-} from "./capabilities.js";
-import { registerToolDisplayCommand } from "./config-modal.js";
-import { registerToolDisplayOverrides } from "./tool-overrides.js";
-import { registerThinkingLabeling } from "./thinking-label.js";
-import registerNativeUserMessageBox from "./user-message-box-native.js";
+} from "./capabilities.ts";
+import { registerToolDisplayCommand } from "./config-modal.ts";
+import { registerToolDisplayOverrides } from "./tool-overrides.ts";
+import { registerThinkingLabeling } from "./thinking-label.ts";
+import registerNativeUserMessageBox from "./user-message-box-native.ts";
 import {
   BUILT_IN_TOOL_OVERRIDE_NAMES,
   type ToolDisplayConfig,
-} from "./types.js";
+} from "./types.ts";
 
 function ownershipChanged(
   previous: ToolDisplayConfig,
@@ -38,11 +38,12 @@ export default function toolDisplayExtension(pi: ExtensionAPI): void {
   let pendingLoadError = initial.error;
   let capabilities: ToolDisplayCapabilities = {
     hasMcpTooling: false,
+    canRenderMcpTools: false,
     hasRtkOptimizer: false,
   };
 
-  const refreshCapabilities = (): void => {
-    capabilities = detectToolDisplayCapabilities(pi, process.cwd());
+  const refreshCapabilities = (cwd: string): void => {
+    capabilities = detectToolDisplayCapabilities(pi, cwd);
   };
 
   const getConfig = (): ToolDisplayConfig => config;
@@ -73,18 +74,18 @@ export default function toolDisplayExtension(pi: ExtensionAPI): void {
 
   registerToolDisplayOverrides(pi, getEffectiveConfig);
   registerNativeUserMessageBox(pi, getConfig);
-  registerToolDisplayCommand(pi, { getConfig, setConfig, getCapabilities });
+  registerToolDisplayCommand(pi, { getConfig, setConfig, getCapabilities, refreshCapabilities });
   registerThinkingLabeling(pi);
 
   pi.on("session_start", async (_event, ctx) => {
-    refreshCapabilities();
+    refreshCapabilities(ctx.cwd);
     if (pendingLoadError) {
       ctx.ui.notify(pendingLoadError, "warning");
       pendingLoadError = undefined;
     }
   });
 
-  pi.on("before_agent_start", async () => {
-    refreshCapabilities();
+  pi.on("before_agent_start", async (_event, ctx) => {
+    refreshCapabilities(ctx.cwd);
   });
 }

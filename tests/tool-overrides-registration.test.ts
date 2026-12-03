@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-	createBashTool,
-	createEditTool,
-	createFindTool,
-	createGrepTool,
-	createLsTool,
-	createReadTool,
-	createWriteTool,
+	createBashToolDefinition,
+	createEditToolDefinition,
+	createFindToolDefinition,
+	createGrepToolDefinition,
+	createLsToolDefinition,
+	createReadToolDefinition,
+	createWriteToolDefinition,
 	type ExtensionAPI,
-} from "@mariozechner/pi-coding-agent";
+} from "@earendil-works/pi-coding-agent";
 import { registerToolDisplayOverrides } from "../src/tool-overrides.ts";
 import { DEFAULT_TOOL_DISPLAY_CONFIG } from "../src/types.ts";
+
+const TEST_CWD = "/tmp/pi-tool-display-test";
 
 interface RegisteredToolLike {
 	name: string;
@@ -30,12 +32,24 @@ function createExtensionApiStub(): {
 		registerTool(tool: RegisteredToolLike): void {
 			registeredTools.push(tool);
 		},
-		on(): void {
-			// No-op for tests.
+		on(_event: string, handler: (event: unknown, ctx: { cwd: string }) => Promise<void> | void): void {
+			void handler({}, { cwd: TEST_CWD });
 		},
 	} as unknown as ExtensionAPI;
 
 	return { api, registeredTools };
+}
+
+function createBuiltInDefinitions(cwd: string) {
+	return {
+		read: createReadToolDefinition(cwd),
+		grep: createGrepToolDefinition(cwd),
+		find: createFindToolDefinition(cwd),
+		ls: createLsToolDefinition(cwd),
+		bash: createBashToolDefinition(cwd),
+		edit: createEditToolDefinition(cwd),
+		write: createWriteToolDefinition(cwd),
+	};
 }
 
 test("registerToolDisplayOverrides copies built-in prompt metadata onto overridden tools", () => {
@@ -46,26 +60,17 @@ test("registerToolDisplayOverrides copies built-in prompt metadata onto overridd
 	assert.equal(registeredTools.length, 7);
 
 	const byName = new Map(registeredTools.map((tool) => [tool.name, tool]));
-	const cwd = process.cwd();
-	const builtInTools = {
-		read: createReadTool(cwd),
-		grep: createGrepTool(cwd),
-		find: createFindTool(cwd),
-		ls: createLsTool(cwd),
-		bash: createBashTool(cwd),
-		edit: createEditTool(cwd),
-		write: createWriteTool(cwd),
-	};
+	const builtInDefinitions = createBuiltInDefinitions(TEST_CWD);
 
-	for (const [name, builtInTool] of Object.entries(builtInTools)) {
+	for (const [name, builtInTool] of Object.entries(builtInDefinitions)) {
 		const registeredTool = byName.get(name);
 		assert.ok(registeredTool, `expected '${name}' to be registered`);
 		assert.equal(registeredTool.promptSnippet, builtInTool.promptSnippet);
 	}
 
-	assert.deepEqual(byName.get("read")?.promptGuidelines, builtInTools.read.promptGuidelines);
-	assert.deepEqual(byName.get("edit")?.promptGuidelines, builtInTools.edit.promptGuidelines);
-	assert.deepEqual(byName.get("write")?.promptGuidelines, builtInTools.write.promptGuidelines);
+	assert.deepEqual(byName.get("read")?.promptGuidelines, builtInDefinitions.read.promptGuidelines);
+	assert.deepEqual(byName.get("edit")?.promptGuidelines, builtInDefinitions.edit.promptGuidelines);
+	assert.deepEqual(byName.get("write")?.promptGuidelines, builtInDefinitions.write.promptGuidelines);
 	assert.equal(byName.get("grep")?.promptGuidelines, undefined);
 	assert.equal(byName.get("find")?.promptGuidelines, undefined);
 	assert.equal(byName.get("ls")?.promptGuidelines, undefined);
@@ -78,18 +83,9 @@ test("registerToolDisplayOverrides clones built-in parameter schemas so Pi TUI k
 	registerToolDisplayOverrides(api, () => DEFAULT_TOOL_DISPLAY_CONFIG);
 
 	const byName = new Map(registeredTools.map((tool) => [tool.name, tool]));
-	const cwd = process.cwd();
-	const builtInTools = {
-		read: createReadTool(cwd),
-		grep: createGrepTool(cwd),
-		find: createFindTool(cwd),
-		ls: createLsTool(cwd),
-		bash: createBashTool(cwd),
-		edit: createEditTool(cwd),
-		write: createWriteTool(cwd),
-	};
+	const builtInDefinitions = createBuiltInDefinitions(TEST_CWD);
 
-	for (const [name, builtInTool] of Object.entries(builtInTools)) {
+	for (const [name, builtInTool] of Object.entries(builtInDefinitions)) {
 		const registeredTool = byName.get(name);
 		assert.ok(registeredTool, `expected '${name}' to be registered`);
 		assert.notEqual(

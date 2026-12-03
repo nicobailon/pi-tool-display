@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	applyCapabilityConfigGuards,
 	detectToolDisplayCapabilities,
@@ -37,11 +37,13 @@ test("detectToolDisplayCapabilities recognises MCP tools from v0.62.0 tool info 
 	const capabilities = detectToolDisplayCapabilities(api, "C:/Users/Administrator/.pi");
 
 	assert.equal(capabilities.hasMcpTooling, true);
+	assert.equal(capabilities.canRenderMcpTools, false);
 });
 
 test("applyCapabilityConfigGuards hides MCP output when no MCP tooling is available", () => {
 	const guarded = applyCapabilityConfigGuards(DEFAULT_TOOL_DISPLAY_CONFIG, {
 		hasMcpTooling: false,
+		canRenderMcpTools: false,
 		hasRtkOptimizer: true,
 	});
 

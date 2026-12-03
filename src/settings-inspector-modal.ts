@@ -1,7 +1,7 @@
-import type { Theme } from "@mariozechner/pi-coding-agent";
-import { Input, matchesKey, truncateToWidth, visibleWidth } from "@mariozechner/pi-tui";
-import { getModalIcons } from "./modal-icons.js";
-import type { ZellijModalContentRenderer } from "./zellij-modal.js";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { Input, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { getModalIcons } from "./modal-icons.ts";
+import type { ZellijModalContentRenderer } from "./zellij-modal.ts";
 
 const SPLIT_PANE_MIN_WIDTH = 84;
 const LIST_MIN_WIDTH = 28;

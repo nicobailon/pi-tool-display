@@ -1,22 +1,23 @@
-import type { ExtensionAPI, ExtensionCommandContext } from "@mariozechner/pi-coding-agent";
-import { ZellijModal } from "./zellij-modal.js";
-import type { ToolDisplayCapabilities } from "./capabilities.js";
-import { getToolDisplayConfigPath } from "./config-store.js";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { ZellijModal } from "./zellij-modal.ts";
+import type { ToolDisplayCapabilities } from "./capabilities.ts";
+import { getToolDisplayConfigPath } from "./config-store.ts";
 import {
 	detectToolDisplayPreset,
 	getToolDisplayPresetConfig,
 	parseToolDisplayPreset,
 	TOOL_DISPLAY_PRESETS,
 	type ToolDisplayPreset,
-} from "./presets.js";
-import { shortenPath } from "./render-utils.js";
-import { SplitPaneInspectorModal, type InspectorSettingItem } from "./settings-inspector-modal.js";
-import { type ToolDisplayConfig } from "./types.js";
+} from "./presets.ts";
+import { shortenPath } from "./render-utils.ts";
+import { SplitPaneInspectorModal, type InspectorSettingItem } from "./settings-inspector-modal.ts";
+import { type ToolDisplayConfig } from "./types.ts";
 
 interface ToolDisplayConfigController {
 	getConfig(): ToolDisplayConfig;
 	setConfig(next: ToolDisplayConfig, ctx: ExtensionCommandContext): void;
 	getCapabilities(): ToolDisplayCapabilities;
+	refreshCapabilities(cwd: string): void;
 }
 
 interface ModalOverlayOptions {
@@ -56,8 +57,10 @@ function summarizeConfig(config: ToolDisplayConfig, capabilities: ToolDisplayCap
 		`diffWrap=${toOnOff(config.diffWordWrap)}`,
 	];
 
-	if (capabilities.hasMcpTooling) {
+	if (capabilities.canRenderMcpTools) {
 		parts.push(`mcp=${config.mcpOutputMode}`);
+	} else if (capabilities.hasMcpTooling) {
+		parts.push("mcp=detected-render-disabled");
 	} else {
 		parts.push("mcp=auto-hidden");
 	}
@@ -162,7 +165,7 @@ function buildInspectorSettings(
 		},
 	];
 
-	if (capabilities.hasMcpTooling) {
+	if (capabilities.canRenderMcpTools) {
 		items.push({
 			id: "mcpOutputMode",
 			label: "MCP tool output",
@@ -491,6 +494,8 @@ export function registerToolDisplayCommand(pi: ExtensionAPI, controller: ToolDis
 	pi.registerCommand("tool-display", {
 		description: "Configure tool output rendering (OpenCode-style)",
 		handler: async (args, ctx) => {
+			controller.refreshCapabilities(ctx.cwd);
+
 			if (handleToolDisplayArgs(args, ctx, controller)) {
 				return;
 			}

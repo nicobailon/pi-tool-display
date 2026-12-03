@@ -1,11 +1,12 @@
-import { getAgentDir, type ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { isMcpToolCandidate } from "./tool-metadata.js";
-import type { ToolDisplayConfig } from "./types.js";
+import { isMcpToolCandidate } from "./tool-metadata.ts";
+import type { ToolDisplayConfig } from "./types.ts";
 
 export interface ToolDisplayCapabilities {
 	hasMcpTooling: boolean;
+	canRenderMcpTools: boolean;
 	hasRtkOptimizer: boolean;
 }
 
@@ -46,6 +47,7 @@ function hasRtkExtensionPath(cwd: string): boolean {
 export function detectToolDisplayCapabilities(pi: ExtensionAPI, cwd: string): ToolDisplayCapabilities {
 	return {
 		hasMcpTooling: hasMcpTooling(pi),
+		canRenderMcpTools: false,
 		hasRtkOptimizer: hasRtkCommand(pi) || hasRtkExtensionPath(cwd),
 	};
 }
@@ -57,7 +59,7 @@ export function applyCapabilityConfigGuards(
 	return {
 		...config,
 		registerToolOverrides: { ...config.registerToolOverrides },
-		mcpOutputMode: capabilities.hasMcpTooling ? config.mcpOutputMode : "hidden",
+		mcpOutputMode: capabilities.canRenderMcpTools ? config.mcpOutputMode : "hidden",
 		showRtkCompactionHints: capabilities.hasRtkOptimizer ? config.showRtkCompactionHints : false,
 	};
 }

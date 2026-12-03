@@ -1,3 +1,3 @@
-import toolDisplayExtension from "./src/index.js";
+import toolDisplayExtension from "./src/index.ts";
 
 export default toolDisplayExtension;
