@@ -1638,6 +1638,7 @@ export function registerToolDisplayOverrides(
       ...builtInPromptMetadata[toolName],
       parameters: clonedParameters[toolName],
       prepareArguments: getToolPrepareArguments(bootstrapTools[toolName]),
+      executionMode: bootstrapTools[toolName].executionMode,
       async execute(toolCallId: string, params: Record<string, unknown>, signal: unknown, onUpdate: unknown, ctx: { cwd: string }) {
         return getBuiltInTools(ctx.cwd)[toolName].execute(
           toolCallId,
@@ -1669,6 +1670,9 @@ export function registerToolDisplayOverrides(
       name: "read",
       label: "read",
       ...createBuiltinToolBase("read"),
+      // Pi runs a whole batch in order when any call in it is sequential, so a
+      // read, write or edit sent next to bash never sees the file mid-command.
+      executionMode: "sequential",
       renderCall(args, theme) {
         return renderReadDisplayCall(args, theme);
       },
@@ -1733,6 +1737,7 @@ export function registerToolDisplayOverrides(
     description: bootstrapTools.edit.description,
     ...builtInPromptMetadata.edit,
     parameters: clonedParameters.edit,
+    executionMode: "sequential",
     renderShell: "default",
     prepareArguments: getToolPrepareArguments(bootstrapTools.edit),
     async execute(toolCallId, params, signal, onUpdate, ctx) {
@@ -1759,6 +1764,7 @@ export function registerToolDisplayOverrides(
     description: bootstrapTools.write.description,
     ...builtInPromptMetadata.write,
     parameters: clonedParameters.write,
+    executionMode: "sequential",
     prepareArguments: getToolPrepareArguments(bootstrapTools.write),
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       const previous = captureExistingWriteContent(ctx.cwd, params.path);
