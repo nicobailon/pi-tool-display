@@ -182,6 +182,22 @@ test("registerToolDisplayOverrides forces edit into the default render shell so 
 	assert.equal(byName.get("edit")?.renderShell, "default");
 });
 
+test("registerToolDisplayOverrides runs file tools in order and keeps the built-in execution mode for the rest", () => {
+	const { api, registeredTools } = createExtensionApiStub();
+
+	registerToolDisplayOverrides(api, () => DEFAULT_TOOL_DISPLAY_CONFIG);
+
+	const byName = new Map(registeredTools.map((tool) => [tool.name, tool as RegisteredToolLike & { executionMode?: string }]));
+	for (const name of ["read", "edit", "write"]) {
+		assert.equal(byName.get(name)?.executionMode, "sequential", name);
+	}
+	const cwd = process.cwd();
+	const builtIns = { bash: createBashTool(cwd), grep: createGrepTool(cwd), find: createFindTool(cwd), ls: createLsTool(cwd) };
+	for (const [name, builtIn] of Object.entries(builtIns)) {
+		assert.equal(byName.get(name)?.executionMode, (builtIn as { executionMode?: string }).executionMode, name);
+	}
+});
+
 test("registerToolDisplayOverrides leaves externally owned read/edit/grep tools active", async () => {
 	const { api, registeredTools, eventHandlers } = createExtensionApiStub([
 		{ name: "read", sourceInfo: { source: "local", path: "agent/extensions/example-read/src/read.ts" } },
