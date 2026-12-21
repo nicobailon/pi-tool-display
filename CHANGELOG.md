@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- A read, write or edit sent in the same message as a bash command no longer runs at the same time as it. Bash could run before a write landed, and a read could see a file halfway through a command, so the model got results that didn't match what it had just done. These three tools now make Pi run that message's tool calls one at a time, in order. The other tools keep Pi's own setting, so a future Pi change to bash also applies here.
 - Thinking labels no longer change the stored assistant message. The extension used to rewrite each thinking block on `message_end`: it trimmed the text, wrapped it in a colored `Thinking:` label, and Pi saved that to the session file. Its cleanup before each model call then removed the label but could not restore the trimmed whitespace. It also deleted text that looked like a leftover color code, so `163ms is …` became `s is …`. Pi processes without the extension sent the escape codes to the model. The label is now added only when Pi renders thinking, through `registerMarkdownTransformer` (Pi 1.0+). Labels stored by earlier versions are removed before each model call by matching their exact format, and nothing else is changed.
 
 ## [0.5.0] - 2026-07-03
